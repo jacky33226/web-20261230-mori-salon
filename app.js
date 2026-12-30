@@ -161,7 +161,34 @@ function shiftEditor(j) {
     `<div class="row">${picture(j)}<h3>${names[j]} · ${planDate}</h3></div><label class="field">${t('shift')}<select id="working"><option value="on">${t('work')}</option><option value="off" ${h ? '' : 'selected'}>${t('off')}</option></select></label><div id="hours" ${h ? '' : 'hidden'}>${times('start', h?.[0] || 600)}${times('end', h?.[1] || 1200)}</div>${btn('reset', t('reset'), 'outline block')}${btn('save', t('save'), 'primary block')}`,
   )
 }
+function showReceipt(item, changed) {
+  if (!item || status(item) !== 'active') {
+    dismiss()
+    toast(t(item?.cancelled ? 'cancelled' : 'stale'))
+    return
+  }
+  modal(
+    t(changed ? 'changed' : 'thanks') + ' · ' + ref(item),
+    '<div data-receipt="' +
+      item.id +
+      '" data-version="' +
+      item.rev +
+      '" aria-live="polite">' +
+      receipt(item) +
+      '</div>' +
+      btn('ics:' + item.id, i('download') + t('export'), 'outline block') +
+      btn('close', t('visits'), 'primary block'),
+  )
+}
+function refreshReceipt() {
+  const card = dialog.open && $('[data-receipt]', dialog)
+  if (!card) return
+  const visit = data.visits.find((o) => o.id === Number(card.dataset.receipt))
+  if (!visit || status(visit) !== 'active' || visit.rev !== Number(card.dataset.version))
+    showReceipt(visit, true)
+}
 function render() {
+  refreshReceipt()
   if (!data) return
   const focus = document.activeElement
   const node = focus?.dataset.act,
@@ -291,11 +318,9 @@ async function act(a, x) {
       return
     }
     go('visits')
-    return modal(
-      t(b.id ? 'changed' : 'thanks') + ' · ' + ref(item),
-      receipt(item) +
-        btn('ics:' + item.id, i('download') + t('export'), 'outline block') +
-        btn('close', t('visits'), 'primary block'),
+    return showReceipt(
+      data.visits.find((o) => o.id === item.id),
+      !!b.id,
     )
   }
   if (a === 'new' || a === 'abort') {
@@ -307,8 +332,17 @@ async function act(a, x) {
   if (a === 'tab') historyTab = n
   if (['edit', 'drop', 'ics'].includes(a)) {
     const b = data.visits.find((o) => o.id === n)
+    if (a === 'ics') {
+      const card = $('[data-receipt]', dialog)
+      const shown = card ? Number(card.dataset.version) : b?.rev
+      const latest = (await commit()).visits.find((o) => o.id === n)
+      if (!latest || status(latest) !== 'active' || latest.rev !== shown || origin !== epoch) {
+        refreshReceipt()
+        throw Error('stale')
+      }
+      return calendarFile(latest)
+    }
     if (!b || status(b) !== 'active') throw Error('stale')
-    if (a === 'ics') return calendarFile(b)
     if (a === 'edit') {
       draft = { ...b }
       step = 0
@@ -416,6 +450,9 @@ try {
   )
   route()
   window.addEventListener('popstate', route)
+  setInterval(() => {
+    if (data && dialog.open) refreshReceipt()
+  }, 1000)
   let today = day()
   setInterval(() => {
     if (!data) return
